@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="pl">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unofficial open.mp Launcher</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="public/logo.png" alt="Logo" class="logo-icon" style="width: 32px; height:32px;">
+      <h2>Unofficial OPEN.MP Launcher</h2>
+    </div>
+    <nav>
+      <button data-tab="fav" class="active" data-i18n="nav.favorites">Ulubione</button>
+      <button data-tab="all" data-i18n="nav.all">Wszystkie serwery</button>
+      <button data-tab="settings" data-i18n="nav.settings">Ustawienia</button>
+      <button data-tab="logs" data-i18n="nav.logs">Logi</button>
+    </nav>
+    <label class="language-picker">
+      <span data-i18n="app.language">Język</span>
+      <select id="lang-select" aria-label="Language">
+        <option value="pl">Polski</option>
+        <option value="en">English</option>
+      </select>
+    </label>
+    <span id="status"></span>
+  </header>
+
+  <main>
+    <!-- ULUBIONE -->
+    <section id="tab-fav" class="tab active">
+      <div class="list">
+        <div class="page-head">
+          <h1 data-i18n="fav.title">Ulubione serwery</h1>
+          <button id="fav-refresh" class="btn" data-i18n="common.refresh">Odśwież</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th class="c-star"></th>
+              <th class="c-flag"></th>
+              <th class="c-pw"></th>
+              <th data-i18n="table.server">Serwer</th>
+              <th data-i18n="table.players">Gracze</th>
+              <th data-i18n="table.ping">Ping</th>
+            </tr>
+          </thead>
+          <tbody id="fav-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- WSZYSTKIE SERWERY -->
+    <section id="tab-all" class="tab">
+      <div class="list">
+        <div class="stats">
+          <div class="card stat"><span class="stat-l" data-i18n="stats.servers">Serwery</span><span class="stat-v" id="st-servers">—</span></div>
+          <div class="card stat"><span class="stat-l" data-i18n="stats.players">Gracze online</span><span class="stat-v" id="st-players">—</span></div>
+          <div class="card stat"><span class="stat-l" data-i18n="stats.filtered">Po filtrach</span><span class="stat-v" id="st-shown">—</span></div>
+        </div>
+
+        <div class="card filters">
+          <div class="frow">
+            <div class="search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+              <input id="f-search" data-i18n-placeholder="search.placeholder" placeholder="Szukaj po nazwie, trybie, języku lub adresie…">
+            </div>
+            <label class="fld"><span data-i18n="sort.label">Sortuj</span>
+              <select id="f-sort">
+                <option value="relevance" data-i18n="sort.relevance">Trafność</option>
+                <option value="players" data-i18n="sort.players">Gracze</option>
+                <option value="name" data-i18n="sort.name">Nazwa</option>
+                <option value="mode" data-i18n="sort.mode">Tryb</option>
+                <option value="lang" data-i18n="sort.language">Język</option>
+              </select>
+            </label>
+            <label class="fld"><span data-i18n="table.language">Język</span>
+              <select id="f-lang">
+                <option value="" data-i18n="filter.allLanguages">Wszystkie języki</option>
+              </select>
+            </label>
+            <button id="all-refresh" class="btn" data-i18n="common.refresh">Odśwież</button>
+          </div>
+          <div class="frow chips">
+            <label class="chip"><input type="checkbox" id="f-empty" checked><span data-i18n="filter.empty">Puste serwery</span></label>
+            <label class="chip"><input type="checkbox" id="f-pass" checked><span data-i18n="filter.password">Serwery z hasłem</span></label>
+            <label class="chip"><input type="checkbox" id="f-omp"><span data-i18n="filter.omp">Tylko open.mp</span></label>
+            <button id="f-reset" class="link" data-i18n="filter.reset">Resetuj filtry</button>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th class="c-star"></th>
+              <th class="c-flag"></th>
+              <th class="c-pw"></th>
+              <th data-i18n="table.server">Serwer</th>
+              <th data-i18n="table.players">Gracze</th>
+              <th data-i18n="table.mode">Tryb</th>
+              <th data-i18n="table.language">Język</th>
+            </tr>
+          </thead>
+          <tbody id="all-body"></tbody>
+        </table>
+        <div class="pager" id="pager"></div>
+      </div>
+    </section>
+
+    <!-- PANEL SZCZEGÓŁÓW -->
+    <aside id="detail" class="card hidden">
+      <div class="d-info">
+        <div class="d-title"><span id="d-badges"></span>
+          <button id="d-close" class="icon-btn" data-i18n-title="detail.close" title="Zamknij panel (Esc)">✕</button>
+        </div>
+        <h2 id="d-name"></h2>
+      </div>
+
+      <div id="d-addr" class="muted"></div>
+      <div id="d-meta" class="muted"></div>
+      <label class="fld"><span data-i18n="detail.nickname">Nick na tym serwerze</span><input id="d-nick"></label>
+      <label class="fld"><span data-i18n="detail.password">Hasło serwera (opcjonalnie)</span><input id="d-pass" type="password"></label>
+      <div class="row">
+        <button id="d-connect" class="btn primary" data-i18n="detail.connect">Połącz</button>
+        <button id="d-star" class="btn"></button>
+      </div>
+      <h3><span data-i18n="detail.players">Gracze</span> <span class="count" id="d-count">0</span></h3>
+      <div id="d-players"></div>
+    </aside>
+
+    <!-- USTAWIENIA -->
+    <section id="tab-settings" class="tab">
+      <div class="list">
+        <div class="page-head">
+          <h1 data-i18n="settings.title">Ustawienia</h1>
+        </div>
+        <div class="card pad" id="settings-form"></div>
+        <div><button id="settings-save" class="btn primary" data-i18n="settings.save">Zapisz</button></div>
+      </div>
+    </section>
+
+    <!-- LOGI -->
+    <section id="tab-logs" class="tab">
+      <div class="list">
+        <div class="page-head">
+          <h1 data-i18n="logs.title">Logi</h1>
+          <div class="inline-btns">
+            <button id="log-refresh" class="btn" data-i18n="common.refresh">Odśwież</button>
+            <button id="log-clear" class="btn" data-i18n="logs.clear">Wyczyść</button>
+          </div>
+        </div>
+        <pre id="log-view"></pre>
+      </div>
+    </section>
+  </main>
+
+  <div id="wizard" class="overlay hidden">
+    <div class="modal card">
+      <h2 data-i18n="wizard.title">Pierwsze uruchomienie</h2>
+      <p class="muted" data-i18n="wizard.description">Wskaż katalog gry i Wine – resztę możesz zmienić później w ustawieniach.</p>
+      <div id="wizard-form"></div>
+      <button id="wizard-save" class="btn primary wide" data-i18n="wizard.save">Zapisz i zacznij</button>
+    </div>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
