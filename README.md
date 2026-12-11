@@ -6,7 +6,17 @@ A desktop launcher for **open.mp**, designed specifically for Linux users. It al
 
 The project is built with **Tauri 2**, **Rust**, and **JavaScript**. Its lightweight interface does not rely on a heavy frontend framework.
 
+> [!IMPORTANT]
 > This is an unofficial project and is not affiliated with the open.mp team.
+
+> [!NOTE]
+> This project was originally created for personal use and is largely vibecoded. I decided to share it publicly so that others can explore, use, and contribute to it. It works well for my own setup, but your experience may vary. It was tested on Ryzen 9600 + Nvidia GPU (RTX 4070).
+
+## Screenshots
+
+| Server Browser | Favorites |
+|:---:|:---:|
+| ![Server Browser](screenshots/serverBrowser.png) | ![Favorites](screenshots/favs.png) |
 
 ## Features
 
@@ -102,6 +112,8 @@ Installers and distribution packages, if configured in Tauri, will be available 
 src-tauri/target/release/bundle/
 ```
 
+For example, an AppImage package can be distributed as a portable application. Users can make it executable and launch it without performing a traditional installation.
+
 ### Application icons
 
 To generate the application icon set from a PNG image:
@@ -194,4 +206,20 @@ Bug reports and feature suggestions are welcome.
 
 ## License
 
-Project license: **To be determined**.
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
+
+You are free to:
+
+- Use the application for personal or commercial purposes.
+- Study and modify the source code.
+- Create forks and derivative works.
+- Distribute original or modified versions.
+- Sell copies of the application or modified versions.
+
+When distributing the application or modified versions, you must comply with the terms of the GPL-3.0 license. This includes providing access to the corresponding source code and preserving the recipients' rights under the license.
+
+Any distributed derivative work based on this project must also be licensed under GPL-3.0.
+
+See the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html) for the complete terms.
+
+The license applies to this project's own code. Third-party dependencies and components remain subject to their respective licenses.
