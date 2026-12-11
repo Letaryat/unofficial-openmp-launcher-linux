@@ -1,6 +1,4 @@
-# open.mp Launcher
-
-**Unofficial open.mp Launcher for Linux**
+# Unofficial open.mp Launcher for Linux
 
 A desktop launcher for **open.mp**, designed specifically for Linux users. It allows you to browse servers, manage your favorites, view server and player information, and launch GTA: San Andreas with the open.mp client through Wine.
 
