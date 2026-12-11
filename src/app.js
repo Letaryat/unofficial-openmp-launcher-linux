@@ -4,6 +4,16 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const tr = (key) => window.getTranslation(key, cfg?.language || "pl");
 const fmt = (n) => Number(n).toLocaleString(cfg?.language === "en" ? "en-US" : "pl-PL");
+async function loadVersion() {
+  const el = $("#app-version");
+  if (!el) return;
+  try {
+    el.textContent = "v" + (await window.__TAURI__.app.getVersion());
+  } catch (e) {
+    el.textContent = "";
+  }
+}
+
 function applyTranslations() {
   const lang = cfg?.language === "en" ? "en" : "pl";
   document.documentElement.lang = lang;
@@ -564,6 +574,7 @@ $("#lang-select").onchange = async (e) => {
   const savedLanguage = localStorage.getItem("omp-launcher-language");
   cfg.language = savedLanguage === "en" ? "en" : "pl";
   applyTranslations();
+  loadVersion();
   if (!cfg.setup_done) await openWizard();
   switchTab("fav");
 })();
