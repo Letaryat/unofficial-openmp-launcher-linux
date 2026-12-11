@@ -15,6 +15,8 @@ function applyTranslations() {
 
 let cfg;
 let favStatus = {};   // addr -> ServerStatus (UDP)
+let pingCache = {};   // addr -> ServerStatus (UDP) dla zakładki "Wszystkie serwery"
+let pingLoading = new Set();
 let allServers = [];  // znormalizowana lista z api.open.mp
 let sel = null;
 let tab = "fav";
@@ -113,10 +115,18 @@ const pwBadge = (has) => `<span class="pw ${has ? "locked" : "open"}" title="${h
 
 const pingClass = (ms) => (ms < 80 ? "g" : ms < 160 ? "y" : "r");
 const playersCell = (p, m) => `<div class="pl"><span>${p}/${m}</span><i class="bar"><b style="width:${m ? Math.min(100, (p / m) * 100) : 0}%"></b></i></div>`;
+const pingCell = (addr) => {
+  const s = pingCache[addr];
+  if (!s) return `<span class="muted">…</span>`;
+  if (!s.online) return `<span class="muted">—</span>`;
+  return `<span class="dot ${pingClass(s.ping_ms)}"></span>${s.ping_ms} ms`;
+};
 
 /* ---------- ustawienia (generator formularza) ---------- */
 const FIELDS = [
+  { key: "default_nick", labelKey: "field.default_nick", type: "text", root: true },
   { key: "game_dir", labelKey: "field.game_dir", type: "dir" },
+  { key: "launcher_dir", labelKey: "field.launcher_dir", type: "dir" },
   { key: "wine_path", labelKey: "field.wine_path", type: "wine" },
   { key: "wine_prefix", labelKey: "field.wine_prefix", type: "dir" },
   { key: "winefsync", labelKey: "field.winefsync", type: "bool" },
@@ -130,7 +140,7 @@ const FIELDS = [
 function buildForm(container, fields, wine) {
   const s = cfg.settings;
   container.innerHTML = fields.map((f) => {
-    const id = "f_" + f.key, v = s[f.key];
+    const id = "f_" + f.key, v = f.root ? cfg[f.key] : s[f.key];
     if (f.type === "bool") return `<label class="check"><input type="checkbox" id="${id}" ${v ? "checked" : ""}> ${tr(f.labelKey || "")}</label>`;
     if (f.type === "area") return `<label class="fld">${tr(f.labelKey || "")}<textarea id="${id}" rows="3">${esc(v)}</textarea></label>`;
     if (f.type === "dir") return `<label class="fld">${tr(f.labelKey || "")}<div class="inline"><input id="${id}" value="${esc(v)}"><button class="btn" data-browse="${id}" data-dir="1">…</button></div></label>`;
@@ -147,7 +157,9 @@ function readForm(fields) {
   for (const f of fields) {
     const el = $("#f_" + f.key);
     if (!el) continue;
-    cfg.settings[f.key] = f.type === "bool" ? el.checked : f.type === "number" ? Number(el.value) || 0 : el.value.trim();
+    const v = f.type === "bool" ? el.checked : f.type === "number" ? Number(el.value) || 0 : el.value.trim();
+    if (f.root) cfg[f.key] = v;
+    else cfg.settings[f.key] = v;
   }
 }
 
@@ -171,10 +183,51 @@ $("#wizard-save").onclick = async () => {
   readForm(WIZ);
   cfg.default_nick = $("#w_nick").value.trim() || "Player";
   if (!cfg.settings.game_dir || !cfg.settings.wine_path) return alert(tr("error.choosePaths"));
+  if (!cfg.settings.launcher_dir) cfg.settings.launcher_dir = cfg.settings.game_dir;
   cfg.setup_done = true;
   await save().catch(err);
   $("#wizard").classList.add("hidden");
   switchTab("fav");
+  const dir = cfg.settings.launcher_dir || cfg.settings.game_dir;
+  let exists = false;
+  try { exists = await invoke("omp_launcher_exists", { dir }); } catch (e) { /* ignore */ }
+  if (!exists) openDownloadModal(dir);
+};
+
+/* ---------- pobieranie omp-launcher.exe ---------- */
+function openDownloadModal(dir) {
+  $("#download-path").value = dir || "";
+  $("#download-modal").classList.remove("hidden");
+  setTimeout(() => $("#download-path").focus(), 0);
+}
+function closeDownloadModal() {
+  $("#download-modal").classList.add("hidden");
+}
+$("#download-browse").onclick = async () => {
+  const p = await dialog.open({ directory: true, multiple: false });
+  if (p) $("#download-path").value = p;
+};
+$("#download-no").onclick = () => {
+  closeDownloadModal();
+  setStatus(tr("download.cancelled"));
+};
+$("#download-yes").onclick = async () => {
+  const dir = $("#download-path").value.trim();
+  if (!dir) return alert(tr("download.noPath"));
+  const btn = $("#download-yes");
+  btn.disabled = true;
+  setStatus(tr("download.downloading"));
+  try {
+    await invoke("install_omp_launcher", { dir });
+    cfg.settings.launcher_dir = dir;
+    await save().catch(err);
+    setStatus(tr("download.done"));
+    closeDownloadModal();
+  } catch (e) {
+    err(e);
+  } finally {
+    btn.disabled = false;
+  }
 };
 
 /* ---------- taby ---------- */
@@ -217,6 +270,38 @@ function renderFav() {
 }
 $("#fav-refresh").onclick = refreshFav;
 
+/* ---------- dodawanie ulubionych po IP ---------- */
+function openFavModal() {
+  $("#fav-addr-input").value = "";
+  $("#fav-modal").classList.remove("hidden");
+  setTimeout(() => $("#fav-addr-input").focus(), 0);
+}
+function closeFavModal() {
+  $("#fav-modal").classList.add("hidden");
+}
+function normalizeAddr(raw) {
+  const m = String(raw || "").trim().match(/^([^\s:]+):(\d{1,5})$/);
+  if (!m) return null;
+  const port = Number(m[2]);
+  if (port < 1 || port > 65535) return null;
+  return `${m[1]}:${port}`;
+}
+async function addFavorite() {
+  const addr = normalizeAddr($("#fav-addr-input").value);
+  if (!addr) return alert(tr("fav.invalid"));
+  if (findFav(addr)) return alert(tr("fav.exists"));
+  cfg.favorites.push({ addr, nick: cfg.default_nick, password: "" });
+  renderFav();
+  await save().catch(err);
+  closeFavModal();
+  await refreshFav();
+  if (allServers.length) renderAll();
+}
+$("#fav-add").onclick = openFavModal;
+$("#fav-cancel").onclick = closeFavModal;
+$("#fav-save").onclick = addFavorite;
+$("#fav-addr-input").addEventListener("keydown", (e) => { if (e.key === "Enter") addFavorite(); });
+
 /* ---------- wszystkie serwery ---------- */
 async function refreshAll() {
   setStatus(tr("status.fetching"));
@@ -233,6 +318,7 @@ async function refreshAll() {
     };
   });
   populateLangs();
+  pingCache = {};
   $("#st-servers").textContent = fmt(allServers.length);
   $("#st-players").textContent = fmt(allServers.reduce((a, s) => a + s.players, 0));
   F.page = 1;
@@ -277,6 +363,21 @@ function filtered() {
   return rows;
 }
 
+async function loadPings(rows) {
+  const missing = [...new Set(rows.map((r) => r.addr).filter((a) => !pingCache[a] && !pingLoading.has(a)))];
+  if (!missing.length) return;
+  missing.forEach((a) => pingLoading.add(a));
+  try {
+    const res = await invoke("query_servers", { addrs: missing });
+    res.forEach((s) => (pingCache[s.addr] = s));
+  } catch (e) { /* brak pingu dla tych serwerów */ }
+  missing.forEach((a) => pingLoading.delete(a));
+  document.querySelectorAll("#all-body [data-ping]").forEach((td) => {
+    const a = td.dataset.ping;
+    if (pingCache[a]) td.innerHTML = pingCell(a);
+  });
+}
+
 function pageList(cur, total) {
   const arr = [...new Set([1, total, cur - 1, cur, cur + 1])].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
   const out = [];
@@ -299,9 +400,11 @@ function renderAll() {
     <td><div class="nm">${esc(s.name)}</div></td>
     <td>${playersCell(s.players, s.max)}</td>
     <td>${esc(s.mode)}</td>
-    <td>${esc(s.lang)}</td></tr>`).join("") ||
-    `<tr class="empty-row"><td colspan="7">${allServers.length ? tr("status.noFiltered") : tr("status.loading")}</td></tr>`;
+    <td>${esc(s.lang)}</td>
+    <td class="c-ping" data-ping="${esc(s.addr)}">${pingCell(s.addr)}</td></tr>`).join("") ||
+    `<tr class="empty-row"><td colspan="8">${allServers.length ? tr("status.noFiltered") : tr("status.loading")}</td></tr>`;
   bindRows("#all-body");
+  loadPings(slice);
 
   const pager = $("#pager");
   if (!rows.length) { pager.innerHTML = ""; return; }
@@ -425,7 +528,10 @@ function closeDetail() {
 }
 $("#d-close").onclick = closeDetail;
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("#wizard").classList.contains("hidden")) closeDetail();
+  if (e.key !== "Escape") return;
+  if (!$("#download-modal").classList.contains("hidden")) return closeDownloadModal();
+  if (!$("#fav-modal").classList.contains("hidden")) return closeFavModal();
+  if ($("#wizard").classList.contains("hidden")) closeDetail();
 });
 
 /* ---------- logi ---------- */

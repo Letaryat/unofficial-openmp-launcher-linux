@@ -194,6 +194,115 @@ fn clear_log() {
 }
 
 #[tauri::command]
+fn omp_launcher_exists(dir: String) -> bool {
+    let dir = dir.trim();
+    !dir.is_empty() && PathBuf::from(dir).join("omp-launcher.exe").is_file()
+}
+
+async fn omp_launcher_url() -> String {
+    const FALLBACK: &str =
+        "https://github.com/openmultiplayer/launcher/releases/latest/download/omp-launcher.exe";
+
+    let client = match reqwest::Client::builder()
+        .user_agent("unofficial-omp-launcher")
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return FALLBACK.to_string(),
+    };
+
+    let resp = match client
+        .get("https://api.github.com/repos/openmultiplayer/launcher/releases/latest")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return FALLBACK.to_string(),
+    };
+
+    let val: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(_) => return FALLBACK.to_string(),
+    };
+
+    if let Some(assets) = val.get("assets").and_then(|a| a.as_array()) {
+        for a in assets {
+            if a.get("name").and_then(|n| n.as_str()) == Some("omp-launcher.exe") {
+                if let Some(url) = a.get("browser_download_url").and_then(|u| u.as_str()) {
+                    return url.to_string();
+                }
+            }
+        }
+    }
+
+    FALLBACK.to_string()
+}
+
+#[tauri::command]
+async fn install_omp_launcher(dir: String) -> Result<String, String> {
+    let dir = dir.trim();
+
+    if dir.is_empty() {
+        return Err("Destination folder is empty".into());
+    }
+
+    let target_dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed to create directories: {e}"))?;
+
+    let target_file = target_dir.join("omp-launcher.exe");
+
+    if target_file.is_file() {
+        return Ok(format!(
+            "omp-launcher.exe already exists: {}",
+            target_file.display()
+        ));
+    }
+
+    let url = omp_launcher_url().await;
+
+    let client = reqwest::Client::builder()
+        .user_agent("unofficial-omp-launcher")
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download omp-launcher.exe: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("The server returned an error: {e}"))?;
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read the downloaded data: {e}"))?;
+
+    if bytes.is_empty() {
+        return Err("The downloaded file is empty".into());
+    }
+
+    let temp_file = target_dir.join("omp-launcher.exe.tmp");
+
+    std::fs::write(&temp_file, &bytes)
+        .map_err(|e| format!("Failed to write the file: {e}"))?;
+
+    std::fs::rename(&temp_file, &target_file)
+        .map_err(|e| format!("Failed to move the file into place: {e}"))?;
+
+    logger::info(&format!(
+        "Downloaded omp-launcher.exe to {}",
+        target_file.display()
+    ));
+
+    Ok(format!(
+        "Downloaded omp-launcher.exe: {}",
+        target_file.display()
+    ))
+}
+
+#[tauri::command]
 async fn install_omp_dll() -> Result<String, String> {
     use std::path::PathBuf;
 
@@ -290,6 +399,8 @@ fn main() {
             connect,
             read_log,
             clear_log,
+            omp_launcher_exists,
+            install_omp_launcher,
             install_omp_dll
         ])
         .run(tauri::generate_context!())

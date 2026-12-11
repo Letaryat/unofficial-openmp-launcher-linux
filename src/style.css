@@ -166,6 +166,7 @@ tr:hover .bar { background: #2e2e37; }
 /* wizard */
 .overlay { position: fixed; inset: 0; background: rgba(10,10,12,.75); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 10; }
 .modal { padding: 26px; width: 580px; max-height: 92vh; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.fav-modal { width: 380px; max-width: 92vw; }
 
 .icon-btn { margin-left: auto; flex-shrink: 0; width: 28px; height: 28px; border-radius: 8px; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; }
 .icon-btn:hover { background: var(--hover); color: var(--text); }

@@ -6,6 +6,7 @@ use crate::logger;
 #[serde(default)]
 pub struct Settings {
     pub game_dir: String,
+    pub launcher_dir: String,
     pub wine_path: String,
     pub wine_prefix: String,
     pub winefsync: bool,
@@ -24,6 +25,7 @@ impl Default for Settings {
 
         Self {
             game_dir: String::new(),
+            launcher_dir: String::new(),
             wine_path: String::new(),
             wine_prefix: prefix,
             winefsync: true,

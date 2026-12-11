@@ -35,13 +35,18 @@ pub fn run(host: &str, port: u16, nick: &str, password: &str) -> Result<(), Stri
         return Err(format!("Wine executable not found: '{}'", s.wine_path));
     }
 
-    if !Path::new(&s.game_dir).join("omp-launcher.exe").is_file() {
+    let launcher_dir = if s.launcher_dir.trim().is_empty() {
+        s.game_dir.as_str()
+    } else {
+        s.launcher_dir.as_str()
+    };
+
+    if !Path::new(launcher_dir).join("omp-launcher.exe").is_file() {
         return Err(format!(
             "omp-launcher.exe not found in '{}'",
-            s.game_dir
+            launcher_dir
         ));
     }
-
     if nick.trim().is_empty() {
         return Err("Please enter a nickname".into());
     }
@@ -50,7 +55,7 @@ pub fn run(host: &str, port: u16, nick: &str, password: &str) -> Result<(), Stri
 
     let mut cmd = Command::new(&s.wine_path);
 
-    cmd.current_dir(&s.game_dir)
+    cmd.current_dir(launcher_dir)
         .arg("./omp-launcher.exe")
         .args([
             "-h",
