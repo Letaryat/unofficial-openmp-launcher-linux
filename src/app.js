@@ -2,7 +2,7 @@ const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const tr = (key) => window.getTranslation(key, cfg?.language || "pl");
+const tr = (key) => window.getTranslation(key, cfg?.language || "en");
 const fmt = (n) => Number(n).toLocaleString(cfg?.language === "en" ? "en-US" : "pl-PL");
 async function loadVersion() {
   const el = $("#app-version");
