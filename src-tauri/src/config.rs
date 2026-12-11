@@ -83,3 +83,49 @@ pub fn save(cfg: &Config) -> Result<(), String> {
         e.to_string()
     })
 }
+
+pub fn validate_wine_path(path: &str) -> Result<(), String> {
+    let path = path.trim();
+
+    if path.is_empty() {
+        return Err("Wine executable path is empty".into());
+    }
+
+    let p = std::path::Path::new(path);
+
+    if !p.is_file() {
+        return Err(format!("Wine executable not found: '{path}'"));
+    }
+
+    // Resolve symlinks so a link named "wine" cannot point to an arbitrary binary.
+    let canonical =
+        std::fs::canonicalize(p).map_err(|e| format!("Failed to resolve Wine executable: {e}"))?;
+
+    let name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if !name.starts_with("wine") {
+        return Err(format!(
+            "Invalid Wine executable (expected a wine binary): '{path}'"
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = std::fs::metadata(&canonical)
+            .map_err(|e| e.to_string())?
+            .permissions()
+            .mode();
+
+        if mode & 0o111 == 0 {
+            return Err(format!("Wine executable is not executable: '{path}'"));
+        }
+    }
+
+    Ok(())
+}

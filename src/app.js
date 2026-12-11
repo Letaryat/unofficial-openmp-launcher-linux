@@ -21,6 +21,7 @@ function applyTranslations() {
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = tr(el.dataset.i18nPlaceholder); });
   document.querySelectorAll("[data-i18n-title]").forEach((el) => { el.title = tr(el.dataset.i18nTitle); });
   const selector = $("#lang-select"); if (selector) selector.value = lang;
+  if (!$("#download-modal").classList.contains("hidden")) updateDownloadText();
 }
 
 let cfg;
@@ -41,7 +42,7 @@ const findFav = (addr) => cfg.favorites.find((f) => f.addr === addr);
 const save = () => invoke("save_config", { config: cfg });
 
 /* ---------- języki -> flagi ---------- */
-// [kod kraju (flagcdn), nazwa, aliasy]
+// [kod kraju, nazwa, aliasy]
 const LANGS = [
   ["gb", "English", ["en", "eng", "angielski"]],
   ["pl", "Polski", ["polish", "pl", "pol"]],
@@ -116,7 +117,7 @@ function flagHtml(raw) {
   const li = langInfo(raw);
   if (!li) return GLOBE;
   const c = li.code;
-  return `<img class="flag" src="https://flagcdn.com/w40/${c}.png" srcset="https://flagcdn.com/w80/${c}.png 2x" loading="lazy" alt="" title="${esc(raw)}" onerror="this.classList.add('broken')">`;
+  return `<img class="flag" src="public/flags/${c}.png" srcset="public/flags/${c}.png" loading="lazy" alt="" title="${esc(raw)}" onerror="this.classList.add('broken')">`;
 }
 
 const ICON_OPEN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>`;
@@ -174,7 +175,11 @@ function readForm(fields) {
 }
 
 async function openSettings() { buildForm($("#settings-form"), FIELDS, await invoke("detect_wine")); }
-$("#settings-save").onclick = async () => { readForm(FIELDS); await save().catch(err); setStatus(tr("status.saved")); };
+$("#settings-save").onclick = async () => {
+  readForm(FIELDS);
+  try { await save(); } catch (e) { return err(e); }
+  setStatus(tr("status.saved"));
+};
 
 /* ---------- kreator ---------- */
 const WIZ = [
@@ -195,44 +200,76 @@ $("#wizard-save").onclick = async () => {
   if (!cfg.settings.game_dir || !cfg.settings.wine_path) return alert(tr("error.choosePaths"));
   if (!cfg.settings.launcher_dir) cfg.settings.launcher_dir = cfg.settings.game_dir;
   cfg.setup_done = true;
-  await save().catch(err);
+  try { await save(); } catch (e) { return err(e); }
   $("#wizard").classList.add("hidden");
   switchTab("fav");
-  const dir = cfg.settings.launcher_dir || cfg.settings.game_dir;
-  let exists = false;
-  try { exists = await invoke("omp_launcher_exists", { dir }); } catch (e) { /* ignore */ }
-  if (!exists) openDownloadModal(dir);
+
+  const launcherDir = cfg.settings.launcher_dir || cfg.settings.game_dir;
+  let launcherExists = false;
+  try { launcherExists = await invoke("omp_launcher_exists", { dir: launcherDir }); } catch (e) { /* ignore */ }
+  if (!launcherExists) await openDownloadModal("launcher", launcherDir);
+
+  let dllDir = "";
+  try { dllDir = await invoke("omp_dll_dir"); } catch (e) { /* ignore */ }
+  let dllExists = false;
+  if (dllDir) {
+    try { dllExists = await invoke("omp_dll_exists", { dir: dllDir }); } catch (e) { /* ignore */ }
+  }
+  if (!dllExists) await openDownloadModal("dll", dllDir);
 };
 
-/* ---------- pobieranie omp-launcher.exe ---------- */
-function openDownloadModal(dir) {
+/* ---------- pobieranie plików open.mp ---------- */
+let downloadResolve = null;
+let downloadType = "launcher";
+
+function updateDownloadText() {
+  const dll = downloadType === "dll";
+  $("#download-title").textContent = tr(dll ? "download.dllTitle" : "download.title");
+  $("#download-desc").textContent = tr(dll ? "download.dllDesc" : "download.desc");
+  $("#download-path-label").textContent = tr("download.path");
+  $("#download-no").textContent = tr("download.no");
+  $("#download-yes").textContent = tr("download.yes");
+}
+
+function openDownloadModal(type, dir) {
+  downloadType = type;
+  updateDownloadText();
   $("#download-path").value = dir || "";
   $("#download-modal").classList.remove("hidden");
   setTimeout(() => $("#download-path").focus(), 0);
+  return new Promise((resolve) => { downloadResolve = resolve; });
 }
-function closeDownloadModal() {
+function closeDownloadModal(result) {
   $("#download-modal").classList.add("hidden");
+  const resolve = downloadResolve;
+  downloadResolve = null;
+  if (resolve) resolve(!!result);
 }
 $("#download-browse").onclick = async () => {
   const p = await dialog.open({ directory: true, multiple: false });
   if (p) $("#download-path").value = p;
 };
 $("#download-no").onclick = () => {
-  closeDownloadModal();
+  closeDownloadModal(false);
   setStatus(tr("download.cancelled"));
 };
 $("#download-yes").onclick = async () => {
   const dir = $("#download-path").value.trim();
   if (!dir) return alert(tr("download.noPath"));
+  const isDll = downloadType === "dll";
   const btn = $("#download-yes");
   btn.disabled = true;
-  setStatus(tr("download.downloading"));
+  setStatus(tr(isDll ? "download.dllDownloading" : "download.downloading"));
   try {
-    await invoke("install_omp_launcher", { dir });
-    cfg.settings.launcher_dir = dir;
-    await save().catch(err);
-    setStatus(tr("download.done"));
-    closeDownloadModal();
+    if (isDll) {
+      await invoke("install_omp_dll", { dir });
+    } else {
+      await invoke("install_omp_launcher", { dir });
+      cfg.settings.launcher_dir = dir;
+      await save().catch(err);
+    }
+    setStatus(tr(isDll ? "download.dllDone" : "download.done"));
+    closeDownloadModal(true);
   } catch (e) {
     err(e);
   } finally {
@@ -539,7 +576,7 @@ function closeDetail() {
 $("#d-close").onclick = closeDetail;
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!$("#download-modal").classList.contains("hidden")) return closeDownloadModal();
+  if (!$("#download-modal").classList.contains("hidden")) return closeDownloadModal(false);
   if (!$("#fav-modal").classList.contains("hidden")) return closeFavModal();
   if ($("#wizard").classList.contains("hidden")) closeDetail();
 });

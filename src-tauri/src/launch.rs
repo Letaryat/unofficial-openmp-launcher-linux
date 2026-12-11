@@ -31,9 +31,7 @@ pub fn run(host: &str, port: u16, nick: &str, password: &str) -> Result<(), Stri
     let cfg = config::load();
     let s = &cfg.settings;
 
-    if !Path::new(&s.wine_path).is_file() {
-        return Err(format!("Wine executable not found: '{}'", s.wine_path));
-    }
+    config::validate_wine_path(&s.wine_path)?;
 
     let launcher_dir = if s.launcher_dir.trim().is_empty() {
         s.game_dir.as_str()

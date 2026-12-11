@@ -192,17 +192,17 @@
 
   <div id="download-modal" class="overlay hidden">
     <div class="modal card fav-modal">
-      <h2 data-i18n="download.title">Pobierz open.mp Launcher</h2>
-      <p class="muted" data-i18n="download.desc">Czy chcesz automatycznie pobrać omp-launcher.exe? Możesz zmienić folder docelowy.</p>
-      <label class="fld"><span data-i18n="download.path">Folder docelowy</span>
+      <h2 id="download-title"></h2>
+      <p class="muted" id="download-desc"></p>
+      <label class="fld"><span id="download-path-label"></span>
         <div class="inline">
           <input id="download-path">
           <button id="download-browse" class="btn" type="button">…</button>
         </div>
       </label>
       <div class="row">
-        <button id="download-no" class="btn" data-i18n="download.no">Nie</button>
-        <button id="download-yes" class="btn primary" data-i18n="download.yes">Tak, pobierz</button>
+        <button id="download-no" class="btn"></button>
+        <button id="download-yes" class="btn primary"></button>
       </div>
     </div>
   </div>

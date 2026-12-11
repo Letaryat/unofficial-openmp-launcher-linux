@@ -10,6 +10,8 @@ use config::Config;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
+use std::time::Duration;
+use sha2::{Digest, Sha256};
 
 #[derive(Serialize, Default)]
 struct ListedServer {
@@ -22,6 +24,26 @@ struct ListedServer {
     password: bool,
     version: String,
     omp: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct GithubRelease {
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(serde::Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+    digest: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LauncherMetadata {
+    version: String,
+    omp_plugin_checksum: String,
+    omp_plugin_download: String,
 }
 
 fn jstr(v: &Value, keys: &[&str]) -> String {
@@ -62,6 +84,97 @@ fn jbool(v: &Value, keys: &[&str]) -> bool {
     false
 }
 
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent("unofficial-omp-launcher")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))
+}
+
+async fn download_verified_github_asset(
+    client: &reqwest::Client,
+    asset_name: &str,
+) -> Result<Vec<u8>, String> {
+    // Fetch the latest GitHub release metadata.
+    let release: GithubRelease = client
+        .get("https://api.github.com/repos/openmultiplayer/launcher/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch GitHub release: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("GitHub API error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse GitHub release: {e}"))?;
+
+    // Find the requested asset.
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == asset_name)
+        .ok_or("Asset not found in the latest GitHub release")?;
+
+    // Get the SHA-256 digest provided by GitHub.
+    let expected_hash = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .ok_or("GitHub SHA-256 digest is unavailable")?;
+
+    if expected_hash.len() != 64
+        || !expected_hash.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err("GitHub returned an invalid SHA-256 digest".into());
+    }
+
+    // Validate the download URL.
+    let url = reqwest::Url::parse(&asset.browser_download_url)
+        .map_err(|e| format!("Invalid download URL: {e}"))?;
+
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+    {
+        return Err("Unexpected GitHub download URL".into());
+    }
+
+    // Download the asset.
+    let bytes = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download asset: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Asset download error: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read downloaded asset: {e}"))?;
+
+    if bytes.is_empty() {
+        return Err("Downloaded asset is empty".into());
+    }
+
+    // Calculate the actual SHA-256 hash.
+    let actual_hash = format!("{:x}", Sha256::digest(&bytes));
+
+    // Compare the downloaded file with GitHub's digest.
+    if !actual_hash.eq_ignore_ascii_case(expected_hash) {
+        return Err(format!(
+            "SHA-256 verification failed for {asset_name}"
+        ));
+    }
+
+    logger::info(&format!(
+        "SHA-256 verification successful for {asset_name}"
+    ));
+
+    Ok(bytes.to_vec())
+}
+
+
 #[tauri::command]
 fn get_config() -> Config {
     config::load()
@@ -69,6 +182,9 @@ fn get_config() -> Config {
 
 #[tauri::command]
 fn save_config(config: Config) -> Result<(), String> {
+    if !config.settings.wine_path.trim().is_empty() {
+        config::validate_wine_path(&config.settings.wine_path)?;
+    }
     config::save(&config)
 }
 
@@ -87,7 +203,10 @@ async fn query_players(addr: String) -> Result<Vec<query::Player>, String> {
 
 #[tauri::command]
 async fn fetch_server_list() -> Result<Vec<ListedServer>, String> {
-    let res = reqwest::get("https://api.open.mp/servers")
+    let client = http_client()?;
+    let res = client
+        .get("https://api.open.mp/servers")
+        .send()
         .await
         .map_err(|e| {
             logger::error(&format!("Server list request failed: {e}"));
@@ -199,115 +318,7 @@ fn omp_launcher_exists(dir: String) -> bool {
     !dir.is_empty() && PathBuf::from(dir).join("omp-launcher.exe").is_file()
 }
 
-async fn omp_launcher_url() -> String {
-    const FALLBACK: &str =
-        "https://github.com/openmultiplayer/launcher/releases/latest/download/omp-launcher.exe";
-
-    let client = match reqwest::Client::builder()
-        .user_agent("unofficial-omp-launcher")
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return FALLBACK.to_string(),
-    };
-
-    let resp = match client
-        .get("https://api.github.com/repos/openmultiplayer/launcher/releases/latest")
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(_) => return FALLBACK.to_string(),
-    };
-
-    let val: Value = match resp.json().await {
-        Ok(v) => v,
-        Err(_) => return FALLBACK.to_string(),
-    };
-
-    if let Some(assets) = val.get("assets").and_then(|a| a.as_array()) {
-        for a in assets {
-            if a.get("name").and_then(|n| n.as_str()) == Some("omp-launcher.exe") {
-                if let Some(url) = a.get("browser_download_url").and_then(|u| u.as_str()) {
-                    return url.to_string();
-                }
-            }
-        }
-    }
-
-    FALLBACK.to_string()
-}
-
-#[tauri::command]
-async fn install_omp_launcher(dir: String) -> Result<String, String> {
-    let dir = dir.trim();
-
-    if dir.is_empty() {
-        return Err("Destination folder is empty".into());
-    }
-
-    let target_dir = PathBuf::from(dir);
-    std::fs::create_dir_all(&target_dir)
-        .map_err(|e| format!("Failed to create directories: {e}"))?;
-
-    let target_file = target_dir.join("omp-launcher.exe");
-
-    if target_file.is_file() {
-        return Ok(format!(
-            "omp-launcher.exe already exists: {}",
-            target_file.display()
-        ));
-    }
-
-    let url = omp_launcher_url().await;
-
-    let client = reqwest::Client::builder()
-        .user_agent("unofficial-omp-launcher")
-        .build()
-        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
-
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to download omp-launcher.exe: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("The server returned an error: {e}"))?;
-
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read the downloaded data: {e}"))?;
-
-    if bytes.is_empty() {
-        return Err("The downloaded file is empty".into());
-    }
-
-    let temp_file = target_dir.join("omp-launcher.exe.tmp");
-
-    std::fs::write(&temp_file, &bytes)
-        .map_err(|e| format!("Failed to write the file: {e}"))?;
-
-    std::fs::rename(&temp_file, &target_file)
-        .map_err(|e| format!("Failed to move the file into place: {e}"))?;
-
-    logger::info(&format!(
-        "Downloaded omp-launcher.exe to {}",
-        target_file.display()
-    ));
-
-    Ok(format!(
-        "Downloaded omp-launcher.exe: {}",
-        target_file.display()
-    ))
-}
-
-#[tauri::command]
-async fn install_omp_dll() -> Result<String, String> {
-    use std::path::PathBuf;
-
-    const URL: &str = "https://assets.open.mp/omp-client.dll";
-
+fn default_omp_dll_dir() -> Result<PathBuf, String> {
     let cfg = config::load();
 
     if cfg.settings.wine_prefix.is_empty() {
@@ -324,23 +335,98 @@ async fn install_omp_dll() -> Result<String, String> {
     }
 
     let home = dirs::home_dir().ok_or("Unable to locate the home directory")?;
-
     let username = home
         .file_name()
         .ok_or("Unable to determine the username")?;
 
-    let target_dir = prefix
+    Ok(prefix
         .join("drive_c")
         .join("users")
         .join(username)
         .join("AppData")
         .join("Local")
         .join("mp.open.launcher")
-        .join("omp");
+        .join("omp"))
+}
 
+#[tauri::command]
+fn omp_dll_dir() -> Result<String, String> {
+    default_omp_dll_dir().map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn omp_dll_exists(dir: String) -> bool {
+    let dir = dir.trim();
+    !dir.is_empty() && PathBuf::from(dir).join("omp-client.dll").is_file()
+}
+
+
+#[tauri::command]
+async fn install_omp_launcher(dir: String) -> Result<String, String> {
+    let dir = dir.trim();
+
+    if dir.is_empty() {
+        return Err("Destination folder is empty".into());
+    }
+
+    let target_dir = PathBuf::from(dir);
+
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed to create directories: {e}"))?;
+
+    let target_file = target_dir.join("omp-launcher.exe");
+
+    if target_file.is_file() {
+        return Ok(format!(
+            "omp-launcher.exe already exists: {}",
+            target_file.display()
+        ));
+    }
+
+    // Create HTTP client.
+    let client = http_client()?;
+
+    // Download and verify the latest launcher.
+    let bytes = download_verified_github_asset(
+        &client,
+        "omp-launcher.exe",
+    )
+    .await?;
+
+    // Save to a temporary file first.
+    let temp_file = target_dir.join("omp-launcher.exe.tmp");
+
+    std::fs::write(&temp_file, &bytes)
+        .map_err(|e| format!("Failed to write the temporary file: {e}"))?;
+
+    // Move the verified file into its final location.
+    std::fs::rename(&temp_file, &target_file)
+        .map_err(|e| format!("Failed to move the file into place: {e}"))?;
+
+    logger::info(&format!(
+        "Downloaded and verified omp-launcher.exe: {}",
+        target_file.display()
+    ));
+
+    Ok(format!(
+        "Successfully downloaded and verified omp-launcher.exe: {}",
+        target_file.display()
+    ))
+}
+
+
+
+#[tauri::command]
+async fn install_omp_dll(dir: String) -> Result<String, String> {
+    let dir = dir.trim();
+
+    if dir.is_empty() {
+        return Err("Destination folder is empty".into());
+    }
+
+    let target_dir = PathBuf::from(dir);
     let target_file = target_dir.join("omp-client.dll");
 
-    // Skip the download if the file already exists.
     if target_file.is_file() {
         return Ok(format!(
             "DLL already exists: {}",
@@ -348,28 +434,71 @@ async fn install_omp_dll() -> Result<String, String> {
         ));
     }
 
-    // Create the entire directory structure.
     std::fs::create_dir_all(&target_dir)
         .map_err(|e| format!("Failed to create directories: {e}"))?;
 
+    let client = http_client()?;
+
+    // Fetch official open.mp launcher metadata.
+    let metadata: LauncherMetadata = client
+        .get("https://api.open.mp/launcher")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch launcher metadata: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Launcher API error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse launcher metadata: {e}"))?;
+
+    // Validate the download URL.
+    let url = reqwest::Url::parse(&metadata.omp_plugin_download)
+        .map_err(|e| format!("Invalid DLL download URL: {e}"))?;
+
+    if url.scheme() != "https"
+        || url.host_str() != Some("assets.open.mp")
+    {
+        return Err("Unexpected DLL download URL".into());
+    }
+
+    // Validate the MD5 checksum format.
+    let expected_hash = metadata.omp_plugin_checksum.trim();
+
+    if expected_hash.len() != 32
+        || !expected_hash.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err("Invalid MD5 checksum provided by open.mp".into());
+    }
+
     // Download the DLL.
-    let response = reqwest::get(URL)
+    let bytes = client
+        .get(url)
+        .send()
         .await
         .map_err(|e| format!("Failed to download the DLL: {e}"))?
         .error_for_status()
-        .map_err(|e| format!("The server returned an error: {e}"))?;
-
-    let bytes = response
+        .map_err(|e| format!("DLL download error: {e}"))?
         .bytes()
         .await
-        .map_err(|e| format!("Failed to read the DLL data: {e}"))?;
+        .map_err(|e| format!("Failed to read DLL data: {e}"))?;
 
     if bytes.is_empty() {
-        return Err("The downloaded file is empty".into());
+        return Err("Downloaded DLL is empty".into());
     }
 
-    // Write to a temporary file to prevent a corrupted DLL
-    // from being left behind if the operation fails.
+    // Verify the downloaded DLL using the official MD5 checksum.
+    let actual_hash = format!("{:x}", md5::compute(&bytes));
+
+    if !actual_hash.eq_ignore_ascii_case(expected_hash) {
+        return Err("DLL MD5 verification failed".into());
+    }
+
+    logger::info(&format!(
+        "DLL checksum verification successful (open.mp version {})",
+        metadata.version
+    ));
+
+    // Save the verified DLL using the filename expected by the application.
     let temp_file = target_dir.join("omp-client.dll.tmp");
 
     std::fs::write(&temp_file, &bytes)
@@ -378,11 +507,18 @@ async fn install_omp_dll() -> Result<String, String> {
     std::fs::rename(&temp_file, &target_file)
         .map_err(|e| format!("Failed to move the DLL into place: {e}"))?;
 
+    logger::info(&format!(
+        "Downloaded omp-client.dll to {}",
+        target_file.display()
+    ));
+
     Ok(format!(
-        "Successfully downloaded omp-client.dll: {}",
+        "Successfully downloaded and verified omp-client.dll (open.mp version {}): {}",
+        metadata.version,
         target_file.display()
     ))
 }
+
 
 fn main() {
     logger::init();
@@ -401,6 +537,8 @@ fn main() {
             clear_log,
             omp_launcher_exists,
             install_omp_launcher,
+            omp_dll_dir,
+            omp_dll_exists,
             install_omp_dll
         ])
         .run(tauri::generate_context!())

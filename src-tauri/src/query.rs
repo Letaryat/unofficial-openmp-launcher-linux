@@ -54,9 +54,52 @@ fn decode(b: &[u8]) -> String {
 }
 
 fn split_addr(addr: &str) -> Result<(String, u16), String> {
-    let (h, p) = addr.trim().rsplit_once(':').ok_or("port is empty")?;
-    let port = p.parse::<u16>().map_err(|_| "invalid port".to_string())?;
-    Ok((h.to_string(), port))
+    let addr = addr.trim();
+
+    if addr.is_empty() || addr.len() > 253 {
+        return Err("Invalid server address".into());
+    }
+
+    let (host, port_str) = addr
+        .rsplit_once(':')
+        .ok_or("Missing server port")?;
+
+    let host = host.trim();
+
+    if host.is_empty()
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Invalid server hostname".into());
+    }
+
+    let port = port_str
+        .parse::<u16>()
+        .map_err(|_| "Invalid server port".to_string())?;
+
+    if port == 0 {
+        return Err("Server port cannot be zero".into());
+    }
+
+    // IPv4 address or hostname
+    if host.parse::<std::net::Ipv4Addr>().is_err() {
+        let valid_hostname = host
+            .split('.')
+            .all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+            });
+
+        if !valid_hostname {
+            return Err("Invalid server hostname".into());
+        }
+    }
+
+    Ok((host.to_string(), port))
 }
 
 async fn request(addr: &str, opcode: u8) -> Result<(Vec<u8>, u32), String> {
