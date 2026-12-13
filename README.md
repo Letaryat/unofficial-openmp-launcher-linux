@@ -205,19 +205,3 @@ Bug reports and feature suggestions are welcome.
 ## License
 
 This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
-
-You are free to:
-
-- Use the application for personal or commercial purposes.
-- Study and modify the source code.
-- Create forks and derivative works.
-- Distribute original or modified versions.
-- Sell copies of the application or modified versions.
-
-When distributing the application or modified versions, you must comply with the terms of the GPL-3.0 license. This includes providing access to the corresponding source code and preserving the recipients' rights under the license.
-
-Any distributed derivative work based on this project must also be licensed under GPL-3.0.
-
-See the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html) for the complete terms.
-
-The license applies to this project's own code. Third-party dependencies and components remain subject to their respective licenses.
